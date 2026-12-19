@@ -1,5 +1,5 @@
 "use strict";
-const APP_VERSION="0.1", SCHEMA=1;
+const APP_VERSION="0.2", SCHEMA=1;
 /* ---------- Datos de la ficha ---------- */
 const ATTR=[["FÍSICOS",["Fuerza","Destreza","Resistencia"]],["SOCIALES",["Carisma","Manipulación","Apariencia"]],["MENTALES",["Percepción","Inteligencia","Astucia"]]];
 const SKILLS=[
@@ -91,7 +91,8 @@ const views={
 };
 
 function head(){const n=(cur.t.alias||cur.t.nombre||"").trim();$("#whoName").textContent=n||"Agente sin nombre"}
-function render(){head();const app=$("#app");app.innerHTML="";const bk=backupWarning();if(bk)app.appendChild(bk);app.appendChild(views[tab]());
+function render(){head();const app=$("#app");app.innerHTML="";if(isIOS&&!isStandalone()&&tab==="ficha")app.appendChild(el("div","warn","iPhone: pulsa Compartir → «Añadir a pantalla de inicio» y abre la ficha desde ese icono. Si usas Safari y el icono a la vez, tendrás dos fichas distintas."));
+  const bk=backupWarning();if(bk)app.appendChild(bk);app.appendChild(views[tab]());
   document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===tab))}
 function buildTabs(){const n=$("#tabs");TABS.forEach(([k,l])=>{const b=el("button","",l);b.dataset.t=k;b.onclick=()=>{tab=k;render();scrollTo(0,0)};n.appendChild(b)})}
 function backupWarning(){const days=lastExport?(Date.now()-lastExport)/864e5:Infinity;
@@ -100,13 +101,19 @@ function backupWarning(){const days=lastExport?(Date.now()-lastExport)/864e5:Inf
 
 /* ---------- Menú, copias, importación ---------- */
 function toast(m){const t=el("div","toast",esc(m));document.body.appendChild(t);setTimeout(()=>t.remove(),3200)}
-function download(name,obj){const blob=new Blob([JSON.stringify(obj,null,1)],{type:"application/json"});const a=el("a");a.href=URL.createObjectURL(blob);a.download=name;
-  document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000)}
+const isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+const isStandalone=()=>navigator.standalone===true||matchMedia("(display-mode: standalone)").matches;
+async function download(name,obj){const blob=new Blob([JSON.stringify(obj,null,1)],{type:"application/json"});
+  const file=new File([blob],name,{type:"application/json"});
+  if(isIOS&&navigator.canShare&&navigator.canShare({files:[file]})){   // iPhone: hoja Compartir -> "Guardar en Archivos"
+    try{await navigator.share({files:[file],title:name});return true}catch(e){if(e.name==="AbortError")return false}}
+  const a=el("a");a.href=URL.createObjectURL(blob);a.download=name;
+  document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);return true}
 const stamp=()=>new Date().toISOString().slice(0,10);
 const slug=s=>(s||"ficha").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/gi,"-").replace(/^-|-$/g,"").toLowerCase()||"ficha";
 async function doExport(all){await flush();const list=all?chars:[cur];
-  download(all?`ficha-espionaje-copia-${stamp()}.json`:`ficha-${slug(cur.t.alias||cur.t.nombre)}-${stamp()}.json`,{app:"ficha-espionaje",appVersion:APP_VERSION,schema:SCHEMA,exported:Date.now(),chars:list});
-  lastExport=Date.now();await setMeta("lastExport",lastExport);toast("Copia descargada (carpeta Descargas)");render()}
+  const ok=await download(all?`ficha-espionaje-copia-${stamp()}.json`:`ficha-${slug(cur.t.alias||cur.t.nombre)}-${stamp()}.json`,{app:"ficha-espionaje",appVersion:APP_VERSION,schema:SCHEMA,exported:Date.now(),chars:list});
+  if(!ok)return;lastExport=Date.now();await setMeta("lastExport",lastExport);toast(isIOS?"Copia lista: guárdala en Archivos":"Copia descargada (carpeta Descargas)");render()}
 async function doImport(file){let data;try{data=JSON.parse(await file.text())}catch(e){return toast("El archivo no es válido")}
   if(!data||data.app!=="ficha-espionaje"||!Array.isArray(data.chars))return toast("No es una copia de esta ficha");
   let n=0;for(let c of data.chars){c=migrate(c);const ex=chars.find(x=>x.id===c.id);
@@ -124,6 +131,7 @@ function openMenu(){const p=$("#panel");p.innerHTML="<h2>MIS FICHAS</h2>";
   add("Exportar TODAS mis fichas","pri",()=>{closeMenu();doExport(true)});
   add("Exportar solo esta ficha","",()=>{closeMenu();doExport(false)});
   add("Importar copia…","",()=>$("#fileIn").click());
+  if(isIOS)p.appendChild(el("p","",isStandalone()?"iPhone: al exportar elige «Guardar en Archivos» (iCloud Drive).":"⚠ iPhone: pulsa Compartir → «Añadir a pantalla de inicio» y usa SIEMPRE ese icono. Los datos de Safari y del icono son distintos."));
   p.appendChild(el("h2","","ZONA DE RIESGO"));
   add("Borrar esta ficha…","dng",async()=>{if(!confirm("¿Borrar esta ficha del móvil? Si no tienes copia, no se podrá recuperar."))return;
     await delChar(cur.id);chars=chars.filter(c=>c.id!==cur.id);closeMenu();if(!chars.length)await createChar();else await switchTo(chars[0].id)});
