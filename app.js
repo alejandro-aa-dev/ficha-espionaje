@@ -1,0 +1,149 @@
+"use strict";
+const APP_VERSION="0.1", SCHEMA=1;
+/* ---------- Datos de la ficha ---------- */
+const ATTR=[["FÍSICOS",["Fuerza","Destreza","Resistencia"]],["SOCIALES",["Carisma","Manipulación","Apariencia"]],["MENTALES",["Percepción","Inteligencia","Astucia"]]];
+const SKILLS=[
+ ["ACCIÓN",["Alerta","Armas C.C","Armas De Fuego","Artes Marciales","Atletismo","Conducir","Esquivar","Explosivos","Lanzamiento","Pelea","Pilotar"]],
+ ["INTERPERSONALES",["Archivos","Empatía Y Psicología","Estabilidad","Idiomas","Intimidación","Jerga Policial","Negociación","Perfilado Social","Red De Contactos","Seducción/Encanto","Subterfugio"]],
+ ["TÉCNICAS",["Antivigilancia","Camuflaje","Cerrajería","Electrónica","Informática","Mecánica","Medicina","Primeros Auxilios","Seguridad","Sigilo","Vigilancia"]],
+ ["GENERALES",["Advertir","Anatomía","Arquitectura","Burocracia","Criminología","Falsificación","Farmacología","Fotografía","Hurto","Investigación","Patología Forense"]]];
+const SALUD_EXTRA={0:-5,2:-2,4:-2,6:-1,8:-1};
+const TABS=[["ficha","FICHA"],["hab","HABILIDADES"],["equipo","EQUIPO"],["notas","NOTAS"]];
+const NOTAS=[["recursos","RECURSOS",5],["trasfondo","TRASFONDO",5],["contactos","CONTACTOS",5],["cuaderno","CUADERNO",12]];
+
+/* ---------- Almacenamiento (IndexedDB) ---------- */
+let _db;
+function db(){return _db||(_db=new Promise((res,rej)=>{
+  const r=indexedDB.open("ficha-espionaje",1);
+  r.onupgradeneeded=()=>{r.result.createObjectStore("chars",{keyPath:"id"});r.result.createObjectStore("meta")};
+  r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}))}
+async function tx(store,mode,fn){const d=await db();return new Promise((res,rej)=>{
+  const t=d.transaction(store,mode),s=t.objectStore(store),rq=fn(s);
+  t.oncomplete=()=>res(rq&&rq.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)})}
+const putChar=c=>tx("chars","readwrite",s=>s.put(c));
+const allChars=()=>tx("chars","readonly",s=>s.getAll());
+const delChar=id=>tx("chars","readwrite",s=>s.delete(id));
+const getMeta=k=>tx("meta","readonly",s=>s.get(k));
+const setMeta=(k,v)=>tx("meta","readwrite",s=>s.put(v,k));
+
+/* ---------- Modelo ---------- */
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const newChar=()=>({id:uid(),schema:SCHEMA,created:Date.now(),updated:Date.now(),t:{},n:{},b:{}});
+/* Migración: nunca borra datos; solo completa lo que falte. Si cambia SCHEMA, añadir aquí el paso. */
+function migrate(c){c.t=c.t||{};c.n=c.n||{};c.b=c.b||{};c.schema=c.schema||1;return c}
+
+let chars=[],cur=null,tab="ficha",chip=0,saveTimer=null,lastExport=0;
+const $=s=>document.querySelector(s);
+const el=(tag,cls,html)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function touch(){cur.updated=Date.now();$("#saveState").textContent="Guardando…";clearTimeout(saveTimer);saveTimer=setTimeout(flush,250)}
+async function flush(){clearTimeout(saveTimer);saveTimer=null;if(!cur)return;
+  try{await putChar(cur);$("#saveState").textContent="Guardado ✓ "+new Date().toLocaleTimeString("es-ES",{hour:"2-digit",minute:"2-digit"})}
+  catch(e){$("#saveState").textContent="⚠ ERROR AL GUARDAR";toast("No se pudo guardar. Exporta una copia ya.")}}
+addEventListener("visibilitychange",()=>{if(document.hidden&&saveTimer)flush()});
+addEventListener("pagehide",()=>{if(saveTimer)flush()});
+
+/* ---------- Componentes ---------- */
+function textField(key,ph){const i=el("input");i.type="text";i.autocomplete="off";i.spellcheck=false;i.value=cur.t[key]||"";if(ph)i.placeholder=ph;
+  i.oninput=()=>{cur.t[key]=i.value;if(key==="nombre"||key==="alias")head();touch()};return i}
+function dots(key,max=5){const w=el("div","dots");const paint=()=>[...w.children].forEach((b,i)=>b.classList.toggle("on",i<(cur.n[key]||0)));
+  for(let i=1;i<=max;i++){const b=el("button","dot","<i></i>");b.setAttribute("aria-label",key+" "+i);
+    b.onclick=()=>{cur.n[key]=(cur.n[key]||0)===i?i-1:i;paint();touch();navigator.vibrate&&navigator.vibrate(8)};w.appendChild(b)}
+  paint();return w}
+function checkbox(key){const b=el("button","chk");b.setAttribute("aria-label",key);const p=()=>b.classList.toggle("on",!!cur.b[key]);
+  b.onclick=()=>{cur.b[key]=!cur.b[key];p();touch();navigator.vibrate&&navigator.vibrate(8)};p();return b}
+function skillRow(label,key){const r=el("div","row");r.appendChild(el("div","lb",esc(label)));r.appendChild(dots(key));return r}
+function track(title,lo,hi,pre,extra){const b=el("section","box","<h2>"+title+"</h2>");const t=el("div","track");
+  for(let v=lo;v<=hi;v++){const c=el("div","cell");c.appendChild(el("div","n",v));c.appendChild(checkbox(pre+v));c.appendChild(el("div","x",extra&&v in extra?extra[v]:""));t.appendChild(c)}
+  b.appendChild(t);return b}
+function autosize(t){t.style.height="auto";t.style.height=Math.max(t.scrollHeight,t.dataset.min|0)+"px"}
+
+/* ---------- Pestañas ---------- */
+const views={
+ ficha(){const f=document.createDocumentFragment();
+  const h=el("section","box","<h2>Expediente</h2>");
+  for(const [k,l] of [["nombre","NOMBRE"],["alias","ALIAS"],["identidad","IDENTIDAD FALSA"],["cobertura","COBERTURA"]]){h.appendChild(el("label","f",l));h.appendChild(textField(k))}
+  f.appendChild(h);
+  f.appendChild(track("SALUD",-10,10,"s",SALUD_EXTRA));
+  f.appendChild(track("PARANOIA / TEMPLANZA",-5,5,"p"));
+  const a=el("section","box","<h2>Atributos principales</h2>");
+  for(const [g,items] of ATTR){a.appendChild(el("h3","",g));for(const n of items)a.appendChild(skillRow(n,"a:"+n))}
+  f.appendChild(a);return f},
+ hab(){const f=document.createDocumentFragment();const box=el("section","box","<h2>Habilidades</h2>");
+  const chips=el("div","chips");const list=el("div");
+  const draw=()=>{[...chips.children].forEach((b,i)=>b.classList.toggle("on",i===chip));list.innerHTML="";for(const n of SKILLS[chip][1])list.appendChild(skillRow(n,"h:"+n))};
+  SKILLS.forEach(([g],i)=>{const b=el("button","",g);b.onclick=()=>{chip=i;draw()};chips.appendChild(b)});
+  box.appendChild(chips);box.appendChild(list);f.appendChild(box);draw();return f},
+ equipo(){const f=document.createDocumentFragment();
+  const d=el("section","box","<h2>Departamento operativo</h2>");
+  d.appendChild(el("label","f","DEPARTAMENTO"));d.appendChild(textField("dep-nombre","Nuestro departamento"));
+  for(let i=1;i<=5;i++){const l=el("div","deptline");l.appendChild(textField("dep-"+i,"Ayuda / especialidad "+i));l.appendChild(dots("dep-"+i));d.appendChild(l)}
+  f.appendChild(d);
+  const a=el("section","box","<h2>Armamento</h2>");
+  for(let i=1;i<=6;i++){const r=el("div","arm");r.appendChild(textField("arm-n"+i,"Nombre / Modelo"));
+    const two=el("div","two");two.appendChild(textField("arm-m"+i,"Munición"));two.appendChild(textField("arm-d"+i,"Daño / Bonif."));r.appendChild(two);a.appendChild(r)}
+  f.appendChild(a);return f},
+ notas(){const f=document.createDocumentFragment();
+  for(const [k,title,min] of NOTAS){const b=el("section","box","<h2>"+title+"</h2>");const t=el("textarea","lined");t.dataset.min=min*30;t.value=cur.t["nota-"+k]||"";t.setAttribute("aria-label",title);
+    t.oninput=()=>{cur.t["nota-"+k]=t.value;autosize(t);touch()};b.appendChild(t);f.appendChild(b);requestAnimationFrame(()=>autosize(t))}
+  return f}
+};
+
+function head(){const n=(cur.t.alias||cur.t.nombre||"").trim();$("#whoName").textContent=n||"Agente sin nombre"}
+function render(){head();const app=$("#app");app.innerHTML="";const bk=backupWarning();if(bk)app.appendChild(bk);app.appendChild(views[tab]());
+  document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===tab))}
+function buildTabs(){const n=$("#tabs");TABS.forEach(([k,l])=>{const b=el("button","",l);b.dataset.t=k;b.onclick=()=>{tab=k;render();scrollTo(0,0)};n.appendChild(b)})}
+function backupWarning(){const days=lastExport?(Date.now()-lastExport)/864e5:Infinity;
+  if(days<14||tab!=="ficha")return null;const w=el("div","warn",lastExport?"Hace "+Math.floor(days)+" días de tu última copia.":"Aún no has hecho copia de seguridad.");
+  const b=el("button","","Copiar ahora");b.onclick=openMenu;w.appendChild(b);return w}
+
+/* ---------- Menú, copias, importación ---------- */
+function toast(m){const t=el("div","toast",esc(m));document.body.appendChild(t);setTimeout(()=>t.remove(),3200)}
+function download(name,obj){const blob=new Blob([JSON.stringify(obj,null,1)],{type:"application/json"});const a=el("a");a.href=URL.createObjectURL(blob);a.download=name;
+  document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000)}
+const stamp=()=>new Date().toISOString().slice(0,10);
+const slug=s=>(s||"ficha").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/gi,"-").replace(/^-|-$/g,"").toLowerCase()||"ficha";
+async function doExport(all){await flush();const list=all?chars:[cur];
+  download(all?`ficha-espionaje-copia-${stamp()}.json`:`ficha-${slug(cur.t.alias||cur.t.nombre)}-${stamp()}.json`,{app:"ficha-espionaje",appVersion:APP_VERSION,schema:SCHEMA,exported:Date.now(),chars:list});
+  lastExport=Date.now();await setMeta("lastExport",lastExport);toast("Copia descargada (carpeta Descargas)");render()}
+async function doImport(file){let data;try{data=JSON.parse(await file.text())}catch(e){return toast("El archivo no es válido")}
+  if(!data||data.app!=="ficha-espionaje"||!Array.isArray(data.chars))return toast("No es una copia de esta ficha");
+  let n=0;for(let c of data.chars){c=migrate(c);const ex=chars.find(x=>x.id===c.id);
+    if(ex&&ex.updated===c.updated)continue;
+    if(ex){c.id=uid();c.t.alias=(c.t.alias||c.t.nombre||"Ficha")+" (importada)"}   // nunca sobrescribe una ficha existente
+    await putChar(c);chars.push(c);n++}
+  toast(n?`${n} ficha(s) importada(s)`:"Nada nuevo que importar");closeMenu();if(n)await switchTo(chars[chars.length-1].id)}
+function openMenu(){const p=$("#panel");p.innerHTML="<h2>MIS FICHAS</h2>";
+  for(const c of chars){const b=el("button","btn"+(c.id===cur.id?" cur":""),esc(c.t.alias||c.t.nombre||"Agente sin nombre"));b.onclick=()=>{closeMenu();switchTo(c.id)};p.appendChild(b)}
+  const add=(txt,cls,fn)=>{const b=el("button","btn "+cls,txt);b.onclick=fn;p.appendChild(b)};
+  add("+ Nueva ficha","",async()=>{closeMenu();await createChar()});
+  add("Duplicar esta ficha","",async()=>{await flush();const c=JSON.parse(JSON.stringify(cur));c.id=uid();c.created=c.updated=Date.now();c.t.alias=(c.t.alias||c.t.nombre||"Ficha")+" (copia)";await putChar(c);chars.push(c);closeMenu();await switchTo(c.id)});
+  p.appendChild(el("h2","","COPIA DE SEGURIDAD"));
+  p.appendChild(el("p","",lastExport?"Última copia: "+new Date(lastExport).toLocaleDateString("es-ES"):"Aún no has hecho ninguna copia."));
+  add("Exportar TODAS mis fichas","pri",()=>{closeMenu();doExport(true)});
+  add("Exportar solo esta ficha","",()=>{closeMenu();doExport(false)});
+  add("Importar copia…","",()=>$("#fileIn").click());
+  p.appendChild(el("h2","","ZONA DE RIESGO"));
+  add("Borrar esta ficha…","dng",async()=>{if(!confirm("¿Borrar esta ficha del móvil? Si no tienes copia, no se podrá recuperar."))return;
+    await delChar(cur.id);chars=chars.filter(c=>c.id!==cur.id);closeMenu();if(!chars.length)await createChar();else await switchTo(chars[0].id)});
+  p.appendChild(el("p","","Ficha de Espionaje v"+APP_VERSION+" · tus datos se guardan solo en este móvil."));
+  add("Cerrar","",closeMenu);$("#drawer").hidden=false}
+function closeMenu(){$("#drawer").hidden=true}
+async function createChar(){const c=newChar();await putChar(c);chars.push(c);await switchTo(c.id)}
+async function switchTo(id){await flush();cur=chars.find(c=>c.id===id);await setMeta("current",id);tab="ficha";chip=0;render();scrollTo(0,0)}
+
+/* ---------- Arranque ---------- */
+(async function init(){
+  buildTabs();$("#menuBtn").onclick=openMenu;
+  $("#drawer").onclick=e=>{if(e.target.id==="drawer")closeMenu()};
+  $("#fileIn").onchange=e=>{const f=e.target.files[0];e.target.value="";if(f)doImport(f)};
+  try{
+    chars=(await allChars()).map(migrate);lastExport=(await getMeta("lastExport"))||0;
+    if(!chars.length){const c=newChar();await putChar(c);chars=[c]}
+    const id=await getMeta("current");cur=chars.find(c=>c.id===id)||chars[0];
+    render();$("#saveState").textContent="Listo";
+    if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
+  }catch(e){$("#app").innerHTML='<div class="warn">No se pudo abrir el almacenamiento del navegador. Abre la ficha en Chrome (no en modo incógnito).</div>';console.error(e)}
+  if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+})();
