@@ -1,5 +1,5 @@
 "use strict";
-const APP_VERSION="0.2", SCHEMA=1;
+const APP_VERSION="0.4", SCHEMA=1;
 /* ---------- Datos de la ficha ---------- */
 const ATTR=[["FÍSICOS",["Fuerza","Destreza","Resistencia"]],["SOCIALES",["Carisma","Manipulación","Apariencia"]],["MENTALES",["Percepción","Inteligencia","Astucia"]]];
 const SKILLS=[
@@ -37,6 +37,9 @@ const $=s=>document.querySelector(s);
 const el=(tag,cls,html)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
+function locked(){if(cur&&cur.lock){toast("Ficha bloqueada 🔒 — toca el candado para editar");return true}return false}
+function applyLock(){const l=!!cur.lock;document.body.classList.toggle("locked",l);$("#lockBtn").textContent=l?"🔒":"🔓";
+  document.querySelectorAll("#app input[type=text],#app textarea").forEach(e=>e.readOnly=l)}
 function touch(){cur.updated=Date.now();$("#saveState").textContent="Guardando…";clearTimeout(saveTimer);saveTimer=setTimeout(flush,250)}
 async function flush(){clearTimeout(saveTimer);saveTimer=null;if(!cur)return;
   try{await putChar(cur);$("#saveState").textContent="Guardado ✓ "+new Date().toLocaleTimeString("es-ES",{hour:"2-digit",minute:"2-digit"})}
@@ -49,10 +52,10 @@ function textField(key,ph){const i=el("input");i.type="text";i.autocomplete="off
   i.oninput=()=>{cur.t[key]=i.value;if(key==="nombre"||key==="alias")head();touch()};return i}
 function dots(key,max=5){const w=el("div","dots");const paint=()=>[...w.children].forEach((b,i)=>b.classList.toggle("on",i<(cur.n[key]||0)));
   for(let i=1;i<=max;i++){const b=el("button","dot","<i></i>");b.setAttribute("aria-label",key+" "+i);
-    b.onclick=()=>{cur.n[key]=(cur.n[key]||0)===i?i-1:i;paint();touch();navigator.vibrate&&navigator.vibrate(8)};w.appendChild(b)}
+    b.onclick=()=>{if(locked())return;cur.n[key]=(cur.n[key]||0)===i?i-1:i;paint();touch();navigator.vibrate&&navigator.vibrate(8)};w.appendChild(b)}
   paint();return w}
 function checkbox(key){const b=el("button","chk");b.setAttribute("aria-label",key);const p=()=>b.classList.toggle("on",!!cur.b[key]);
-  b.onclick=()=>{cur.b[key]=!cur.b[key];p();touch();navigator.vibrate&&navigator.vibrate(8)};p();return b}
+  b.onclick=()=>{if(locked())return;cur.b[key]=!cur.b[key];p();touch();navigator.vibrate&&navigator.vibrate(8)};p();return b}
 function skillRow(label,key){const r=el("div","row");r.appendChild(el("div","lb",esc(label)));r.appendChild(dots(key));return r}
 function track(title,lo,hi,pre,extra){const b=el("section","box","<h2>"+title+"</h2>");const t=el("div","track");
   for(let v=lo;v<=hi;v++){const c=el("div","cell");c.appendChild(el("div","n",v));c.appendChild(checkbox(pre+v));c.appendChild(el("div","x",extra&&v in extra?extra[v]:""));t.appendChild(c)}
@@ -70,11 +73,12 @@ const views={
   const a=el("section","box","<h2>Atributos principales</h2>");
   for(const [g,items] of ATTR){a.appendChild(el("h3","",g));for(const n of items)a.appendChild(skillRow(n,"a:"+n))}
   f.appendChild(a);return f},
- hab(){const f=document.createDocumentFragment();const box=el("section","box","<h2>Habilidades</h2>");
-  const chips=el("div","chips");const list=el("div");
-  const draw=()=>{[...chips.children].forEach((b,i)=>b.classList.toggle("on",i===chip));list.innerHTML="";for(const n of SKILLS[chip][1])list.appendChild(skillRow(n,"h:"+n))};
-  SKILLS.forEach(([g],i)=>{const b=el("button","",g);b.onclick=()=>{chip=i;draw()};chips.appendChild(b)});
-  box.appendChild(chips);box.appendChild(list);f.appendChild(box);draw();return f},
+ hab(){const f=document.createDocumentFragment();const box=el("section","box wide","<h2>Habilidades</h2>");
+  const chips=el("div","chips");const grid=el("div","grps");const grps=[];
+  const show=()=>{[...chips.children].forEach((b,i)=>b.classList.toggle("on",i===chip));grps.forEach((g,i)=>g.classList.toggle("act",i===chip))};
+  SKILLS.forEach(([g,items],i)=>{const b=el("button","",g);b.onclick=()=>{chip=i;show()};chips.appendChild(b);
+    const col=el("div","grp");col.appendChild(el("h3","gh",g));for(const n of items)col.appendChild(skillRow(n,"h:"+n));grid.appendChild(col);grps.push(col)});
+  box.appendChild(chips);box.appendChild(grid);f.appendChild(box);show();return f},
  equipo(){const f=document.createDocumentFragment();
   const d=el("section","box","<h2>Departamento operativo</h2>");
   d.appendChild(el("label","f","DEPARTAMENTO"));d.appendChild(textField("dep-nombre","Nuestro departamento"));
@@ -93,7 +97,7 @@ const views={
 function head(){const n=(cur.t.alias||cur.t.nombre||"").trim();$("#whoName").textContent=n||"Agente sin nombre"}
 function render(){head();const app=$("#app");app.innerHTML="";if(isIOS&&!isStandalone()&&tab==="ficha")app.appendChild(el("div","warn","iPhone: pulsa Compartir → «Añadir a pantalla de inicio» y abre la ficha desde ese icono. Si usas Safari y el icono a la vez, tendrás dos fichas distintas."));
   const bk=backupWarning();if(bk)app.appendChild(bk);app.appendChild(views[tab]());
-  document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===tab))}
+  document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===tab));applyLock()}
 function buildTabs(){const n=$("#tabs");TABS.forEach(([k,l])=>{const b=el("button","",l);b.dataset.t=k;b.onclick=()=>{tab=k;render();scrollTo(0,0)};n.appendChild(b)})}
 function backupWarning(){const days=lastExport?(Date.now()-lastExport)/864e5:Infinity;
   if(days<14||tab!=="ficha")return null;const w=el("div","warn",lastExport?"Hace "+Math.floor(days)+" días de tu última copia.":"Aún no has hecho copia de seguridad.");
@@ -133,7 +137,7 @@ function openMenu(){const p=$("#panel");p.innerHTML="<h2>MIS FICHAS</h2>";
   add("Importar copia…","",()=>$("#fileIn").click());
   if(isIOS)p.appendChild(el("p","",isStandalone()?"iPhone: al exportar elige «Guardar en Archivos» (iCloud Drive).":"⚠ iPhone: pulsa Compartir → «Añadir a pantalla de inicio» y usa SIEMPRE ese icono. Los datos de Safari y del icono son distintos."));
   p.appendChild(el("h2","","ZONA DE RIESGO"));
-  add("Borrar esta ficha…","dng",async()=>{if(!confirm("¿Borrar esta ficha del móvil? Si no tienes copia, no se podrá recuperar."))return;
+  add("Borrar esta ficha…","dng",async()=>{if(cur.lock){toast("Desbloquea la ficha (candado) para borrarla");closeMenu();return}if(!confirm("¿Borrar esta ficha del móvil? Si no tienes copia, no se podrá recuperar."))return;
     await delChar(cur.id);chars=chars.filter(c=>c.id!==cur.id);closeMenu();if(!chars.length)await createChar();else await switchTo(chars[0].id)});
   p.appendChild(el("p","","Ficha de Espionaje v"+APP_VERSION+" · tus datos se guardan solo en este móvil."));
   add("Cerrar","",closeMenu);$("#drawer").hidden=false}
@@ -144,6 +148,8 @@ async function switchTo(id){await flush();cur=chars.find(c=>c.id===id);await set
 /* ---------- Arranque ---------- */
 (async function init(){
   buildTabs();$("#menuBtn").onclick=openMenu;
+  $("#lockBtn").onclick=()=>{cur.lock=!cur.lock;applyLock();touch();toast(cur.lock?"Ficha bloqueada 🔒":"Ficha desbloqueada 🔓")};
+  $("#app").addEventListener("click",e=>{if(cur&&cur.lock&&e.target.matches("input,textarea"))locked()});
   $("#drawer").onclick=e=>{if(e.target.id==="drawer")closeMenu()};
   $("#fileIn").onchange=e=>{const f=e.target.files[0];e.target.value="";if(f)doImport(f)};
   try{
