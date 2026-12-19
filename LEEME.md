@@ -3,7 +3,7 @@
 Ficha del juego en el móvil: localizable, editable y permanente. **Sin dados ni cálculo de reservas** (los dados se tiran en la mesa).
 
 ## Qué hay
-- `index.html` (interfaz y estilo), `app.js` (lógica), `sw.js` (funcionamiento sin conexión), `manifest.json` + `icon-192.png`/`icon-512.png` (instalable en Android).
+- `index.html` (interfaz y estilo), `app.js` (lógica), `sw.js` (funcionamiento sin conexión), `manifest.json` + `icon-192.png`/`icon-512.png` (instalable en Android e iPhone).
 - 4 pestañas: FICHA (expediente, salud, paranoia/templanza, atributos), HABILIDADES (4 grupos, 11 por grupo, 5 puntos), EQUIPO (departamento y armamento), NOTAS (recursos, trasfondo, contactos, cuaderno).
 - Varias fichas por móvil; menú ☰ para nueva, duplicar, exportar, importar y borrar.
 
@@ -26,6 +26,9 @@ Ficha del juego en el móvil: localizable, editable y permanente. **Sin dados ni
 - Hecho (también el candado y la vista de escritorio 1280x800): escribir, marcar casillas/puntos, autoguardado, recarga conserva todo, exportar/importar (sin duplicar iguales, copia si difieren), service worker registrado.
 - **Sin probar:** en un Android real, instalación en pantalla de inicio, uso sin conexión real, y `persist()` (en localhost devolvió `false`; Chrome suele concederlo a apps instaladas).
 
-## Pendiente (requiere aprobación de Ale)
-- **Publicar** para tener un enlace fijo (p. ej. GitHub Pages: el código sería público; los datos no). Nada publicado todavía.
-- Ajustes de diseño tras verlo en el móvil.
+## Publicación
+- Publicada en GitHub Pages: https://alejandro-aa-dev.github.io/ficha-espionaje/ (repo público `alejandro-aa-dev/ficha-espionaje`). Un único enlace para todos; cada persona tiene sus fichas en su propio dispositivo.
+- Actualizar = `git add -A && git commit && git push` desde esta carpeta (subir `CACHE` en `sw.js` y `APP_VERSION` en `app.js`).
+
+## Pendiente
+- Probar en Android e iPhone reales y ajustar el diseño.
